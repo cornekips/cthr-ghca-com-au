@@ -1,0 +1,31 @@
+"""Settings. No secrets here: names of secrets only (see docs/aws-secrets.md)."""
+import os
+
+REGION = os.environ.get("AWS_REGION", "ap-southeast-2")
+
+# AWS Secrets Manager secret names (convention: <platform>/<area>/<name>, as visualcare/db/credentials)
+SECRET_OAUTH = os.environ.get("CTHR_SECRET_OAUTH", "cthr/enablehr/oauth")    # client_id, client_secret
+SECRET_TOKENS = os.environ.get("CTHR_SECRET_TOKENS", "cthr/enablehr/tokens")  # rotating refresh token
+SECRET_DB = os.environ.get("CTHR_SECRET_DB", "cthr/db/credentials")           # host, port, dbname, user, password
+
+REDIRECT_URI = os.environ.get(
+    "CTHR_REDIRECT_URI", "https://cthr.ghca.com.au/integration/oauth2/redirect_uri")
+AUTH_URL = "https://login.enablehr.com/oauth/authorize"
+TOKEN_URL = "https://login.enablehr.com/oauth/token"
+API_BASE = "https://rest.enablehr.com"
+
+# Payroll scope covers leave balances, payroll, tax (TFN masked) and bank details.
+# Off by default: turn on deliberately, and restrict who can read those tables in Metabase.
+INCLUDE_PAYROLL = os.environ.get("CTHR_INCLUDE_PAYROLL", "0") == "1"
+# Only meaningful when INCLUDE_PAYROLL=1: also pull payroll-details, tax-details, bank-accounts.
+INCLUDE_SENSITIVE = os.environ.get("CTHR_INCLUDE_SENSITIVE", "0") == "1"
+
+SCOPES = ["read:accounts:referencedata", "read:employees", "read:candidates",
+          "read:accounts:training", "read:employees:training", "read:users"]
+if INCLUDE_PAYROLL:
+    SCOPES.append("read:employees:payroll")
+
+PAGE_SIZE = 100
+CA_BUNDLE = os.environ.get("CTHR_RDS_CA", os.path.join(os.path.dirname(__file__), "..", "shared", "rds-global-bundle.pem"))
+# Never soft-delete more than max(3, 20%) of a table in one run (same guard as the Visualcare sync).
+MAX_DELETE_FRACTION = 0.20

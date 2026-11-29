@@ -1,0 +1,72 @@
+"""Commands:  authorize | sync [table ...] | probe | migrate
+Run from the app root:  venv/bin/python -m cthrsync <command>
+"""
+import json
+import logging
+import os
+import secrets as pysecrets
+import sys
+import urllib.parse
+from . import config
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
+
+def authorize():
+    from .auth import bootstrap_for_code
+    tm, client_id = bootstrap_for_code()
+    state = pysecrets.token_urlsafe(16)
+    url = config.AUTH_URL + "?" + urllib.parse.urlencode({
+        "response_type": "code", "client_id": client_id, "redirect_uri": config.REDIRECT_URI,
+        "scope": " ".join(config.SCOPES), "state": state})
+    print("1. Open this URL and sign in to enableHR as the account's HR admin, then approve the scopes:\n\n  " + url)
+    print("\n2. Your browser lands on the redirect URI (the page itself may show an error; that is fine).")
+    print("   Copy the whole address-bar URL (or just the code). The code is valid for 5 minutes.\n")
+    pasted = input("Paste redirect URL or code: ").strip()
+    code = pasted
+    if "code=" in pasted:
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(pasted).query)
+        if q.get("state", [state])[0] != state:
+            sys.exit("State mismatch: aborting.")
+        code = q["code"][0]
+    tm.exchange_code(code)
+    print("Tokens stored in Secrets Manager secret", config.SECRET_TOKENS, "| accounts:", len(tm.account_ids))
+
+
+def probe():
+    """Print the SHAPE (keys only, no values) of one response per endpoint, to confirm the envelope and field names."""
+    from .client import EnableHR
+    api = EnableHR()
+    def shape(x, d=0):
+        if isinstance(x, dict):
+            return {k: shape(v, d + 1) if d < 2 else type(v).__name__ for k, v in x.items()}
+        if isinstance(x, list):
+            return [shape(x[0], d + 1)] if x else []
+        return type(x).__name__
+    for a in api.tokens.account_ids[:1]:
+        r = api.get(f"/accounts/{a}/employees", {"first": 1}, raw=True)
+        print("headers:", {k: v for k, v in r.headers.items() if k.lower() in ("hasnextpage", "endcursor", "haspreviouspage")})
+        print("employees envelope:", json.dumps(shape(r.json()), indent=2))
+        r = api.get(f"/accounts/{a}/branches", {"first": 1})
+        print("branches envelope:", json.dumps(shape(r), indent=2))
+
+
+def migrate():
+    from . import db
+    sql = open(os.path.join(os.path.dirname(__file__), "..", "sql", "schema.sql")).read()
+    conn = db.connect()
+    with conn, conn.cursor() as cur:
+        cur.execute(sql)
+    print("schema applied")
+
+
+if __name__ == "__main__":
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "sync"
+    if cmd == "authorize": authorize()
+    elif cmd == "probe": probe()
+    elif cmd == "migrate": migrate()
+    elif cmd == "sync":
+        from . import sync
+        sync.run(set(sys.argv[2:]) or None)
+    else:
+        sys.exit(__doc__)
