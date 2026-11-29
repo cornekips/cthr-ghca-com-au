@@ -36,11 +36,34 @@ SENSITIVE_CHILDREN = {
 }
 
 
-def _id(d, fallback_parent=""):
-    for k in ("id", "employeeId", "candidateId", "branchId", "code"):
-        if isinstance(d, dict) and d.get(k) not in (None, ""):
-            return str(d[k])
-    return hashlib.sha1((fallback_parent + json.dumps(d, sort_keys=True)).encode()).hexdigest()[:32]
+# Tables whose list gives only a summary; the full record is GET {list_path}/{id} (per enablehr.yaml).
+# Detail is fetched only when the summary's dateUpdatedUTC differs from what we hold.
+DETAIL = {"employees", "candidates", "competencies", "training_groups", "training_roles",
+          "employee_competencies", "employee_notes"}
+
+
+def _id(d):
+    if isinstance(d, dict) and d.get("id") not in (None, ""):
+        return str(d["id"])
+    return hashlib.sha1(json.dumps(d, sort_keys=True).encode()).hexdigest()[:32]
+
+
+def _enrich(api, cur, table, items, list_path, key=lambda i: i, parent=None):
+    """items = summaries. Returns upsert rows, fetching detail only for new/changed records."""
+    known = db.known_versions(cur, table) if table in DETAIL else {}
+    rows, unchanged = [], []
+    for d in items:
+        k = key(_id(d))
+        if table in DETAIL:
+            ver = d.get("dateUpdatedUTC")
+            if ver and known.get(k) == ver:
+                unchanged.append(k); continue
+            det = api.get(f"{list_path}/{_id(d)}")
+            if isinstance(det, dict):
+                d = {**d, **det}
+        rows.append((k, parent, d))
+    db.touch(cur, table, unchanged)
+    return rows
 
 
 def _soft_delete(cur, table, run_start, seen):
@@ -75,9 +98,10 @@ def run(only=None):
             t0, start = time.time(), None
             with conn.cursor() as cur:
                 cur.execute("SELECT now()"); start = cur.fetchone()[0]
-                rows = [(_id(d), a, d) for d in api.paginate(path.format(a=a))]
+                items = list(api.paginate(path.format(a=a)))
+                rows = _enrich(api, cur, table, items, path.format(a=a), parent=a)
                 db.upsert(cur, table, rows)
-                gone = _soft_delete(cur, table, start, len(rows))
+                gone = _soft_delete(cur, table, start, len(items))
                 cur.execute("INSERT INTO hr.sync_runs(table_name, row_count, deleted, seconds) VALUES (%s,%s,%s,%s)",
                             (table, len(rows), gone, round(time.time() - t0, 1)))
             conn.commit()
@@ -96,14 +120,16 @@ def run(only=None):
             n = 0
             for e in emp_ids:
                 p = path.format(a=a, e=e)
-                if is_list:
-                    rows = [(_id(d, e), e, d) for d in api.paginate(p)]
-                else:
-                    body = api.get(p)
-                    rows = [(e, e, body)] if body else []
                 with conn.cursor() as cur:
+                    if is_list:   # child ids are namespaced by employee so they cannot collide
+                        items = list(api.paginate(p))
+                        rows = _enrich(api, cur, table, items, p, key=lambda i, e=e: f"{e}:{i}", parent=e)
+                        n += len(items)
+                    else:
+                        body = api.get(p)
+                        rows = [(e, e, body)] if body else []
+                        n += len(rows)
                     db.upsert(cur, table, rows)
-                n += len(rows)
             with conn.cursor() as cur:
                 # an employee's children only count as gone when that employee was checked this run
                 gone = _soft_delete(cur, table, start, n)

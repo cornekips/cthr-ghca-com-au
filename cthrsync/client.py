@@ -5,20 +5,15 @@ from . import config
 from .auth import TokenManager
 
 log = logging.getLogger("cthrsync")
-LIST_KEYS = ("data", "items", "results", "content", "nodes", "employees")
 
 
 def _items(body):
-    """Response envelope shape is not confirmed (the OpenAPI yaml is behind a WAF): accept the usual ones."""
-    if isinstance(body, list):
-        return body
-    if isinstance(body, dict):
-        for k in LIST_KEYS:
-            if isinstance(body.get(k), list):
-                return body[k]
-        if isinstance(body.get("edges"), list):
-            return [e.get("node", e) for e in body["edges"]]
-    return []
+    """enablehr.yaml list envelope: {"pageInfo": {...}, "data": [{"cursor", "retrieveLink", "node": {...}}]}.
+    Yields the node (the record); tolerates a bare record in data."""
+    data = body.get("data") if isinstance(body, dict) else body
+    if not isinstance(data, list):
+        return []
+    return [x["node"] if isinstance(x, dict) and isinstance(x.get("node"), dict) else x for x in data]
 
 
 def _page_info(body, headers):
@@ -26,7 +21,7 @@ def _page_info(body, headers):
     if isinstance(body, dict):
         pi = body.get("pageInfo") or body.get("pagination") or {}
     get = lambda k: pi.get(k, headers.get(k))
-    nxt = get("hasNextPage")
+    nxt = get("hasNextPage")  # spec: body.pageInfo.{hasNextPage,endCursor}; headers kept as fallback
     return str(nxt).lower() == "true", get("endCursor")
 
 

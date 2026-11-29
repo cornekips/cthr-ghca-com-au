@@ -51,7 +51,13 @@ Instance role policy (`xero-app-ec2-role`, add alongside `visualcare-policy`):
   If the sync is down for 14 days, run `authorize` again. A failed refresh exits non-zero with `ReauthRequired` in `logs/sync.log`.
 - The redirect page `https://cthr.ghca.com.au/integration/oauth2/redirect_uri` does not need to exist: `authorize` takes the code pasted from the address bar (valid 5 min).
 
-## Not yet confirmed
-The OpenAPI file (`rest.enablehr.com/enablehr.yaml`) is behind an AWS WAF challenge and could not be fetched here; this was built from the
-endpoint pages at developer.enablehr.com, which do not list response fields. Pagination follows the documented `first`/`after`/`endCursor`/`hasNextPage`
-(body or headers) and the client tolerates common envelopes. Run `probe` first, then add typed `reporting.*` views for employees, leave and compliance.
+## Verified against enablehr.yaml (v1.0.0)
+Paths, scopes and the list envelope `{pageInfo:{hasNextPage,endCursor}, data:[{cursor, retrieveLink, node:{...}}]}` match the spec
+(`first`/`after` cursor paging). Lists return summaries only, so the sync also fetches each record's detail (employee addresses, contacts,
+emergency contacts, position, start/end dates; note and competency detail) but only when its `dateUpdatedUTC` has changed.
+Child rows are keyed `employeeId:itemId`. Leave balances, payroll, tax and bank details are one JSON document per employee
+(AU and NZ sections). Employee detail holds personal data (DOB, home address, emergency contacts): grant Metabase access deliberately.
+
+## Still to do after the first real run
+Run `probe` once to confirm live responses match the spec, then add typed `reporting.*` views (headcount by branch/status/type,
+tenure, leave liability, competency expiry/compliance) on top of `hr.*`.

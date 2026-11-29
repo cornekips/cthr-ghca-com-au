@@ -25,3 +25,14 @@ def upsert(cur, table, rows):
           last_seen_at = now(), deleted_at = NULL
         """, list({i: (i, p, json.dumps(d)) for i, p, d in rows}.values()),
         template="(%s, %s, %s::jsonb, now(), now())")
+
+
+def known_versions(cur, table):
+    cur.execute(f"SELECT id, raw_payload->>'dateUpdatedUTC' FROM hr.{table} WHERE deleted_at IS NULL")
+    return dict(cur.fetchall())
+
+
+def touch(cur, table, ids):
+    """Row unchanged at source: just record that it was seen this run."""
+    if ids:
+        cur.execute(f"UPDATE hr.{table} SET last_seen_at = now(), deleted_at = NULL WHERE id = ANY(%s)", (list(ids),))
