@@ -23,12 +23,11 @@ def authorize():
     print("\n2. Your browser lands on the redirect URI (the page itself may show an error; that is fine).")
     print("   Copy the whole address-bar URL (or just the code). The code is valid for 5 minutes.\n")
     pasted = input("Paste redirect URL or code: ").strip()
-    code = pasted
-    if "code=" in pasted:
-        q = urllib.parse.parse_qs(urllib.parse.urlparse(pasted).query)
-        if q.get("state", [state])[0] != state:
-            sys.exit("State mismatch: aborting.")
-        code = q["code"][0]
+    # Accept: the full redirect URL, "code=XXXX&state=YYYY", "XXXX&state=YYYY", or just the code.
+    q = urllib.parse.parse_qs(pasted.split("?", 1)[-1])
+    code = q["code"][0] if "code" in q else pasted.split("&")[0].strip()
+    if "state" in q and q["state"][0] != state:
+        sys.exit("State mismatch: this code came from a different authorize run. Run authorize again and use the new URL.")
     tm.exchange_code(code)
     print("Tokens stored in Secrets Manager secret", config.SECRET_TOKENS, "| accounts:", len(tm.account_ids))
 
