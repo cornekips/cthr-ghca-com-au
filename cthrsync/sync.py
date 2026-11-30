@@ -82,6 +82,14 @@ def _soft_delete(cur, table, run_start, seen):
 def run(only=None):
     api = EnableHR()
     accounts = api.tokens.account_ids
+    if config.ACCOUNT_IDS:
+        unknown = [a for a in config.ACCOUNT_IDS if a not in accounts]
+        if unknown:
+            raise SystemExit(f"CTHR_ACCOUNT_IDS has ids the token cannot access: {unknown}")
+        accounts = config.ACCOUNT_IDS
+    elif len(accounts) > 1:
+        raise SystemExit(f"Token carries {len(accounts)} accounts. Refusing to sync them all: run "
+                         "`python -m cthrsync accounts`, then set CTHR_ACCOUNT_IDS to GHCA's account id.")
     if not accounts:
         raise SystemExit("No account ids on the token; re-run authorize and check the user has account access.")
     granted = api.tokens.scopes

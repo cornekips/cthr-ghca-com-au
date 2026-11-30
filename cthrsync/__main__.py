@@ -1,4 +1,4 @@
-"""Commands:  authorize | sync [table ...] | probe | migrate
+"""Commands:  authorize | accounts | sync [table ...] | probe | migrate
 Run from the app root:  venv/bin/python -m cthrsync <command>
 """
 import json
@@ -42,12 +42,26 @@ def probe():
         if isinstance(x, list):
             return [shape(x[0], d + 1)] if x else []
         return type(x).__name__
-    for a in api.tokens.account_ids[:1]:
+    from . import config
+    for a in (config.ACCOUNT_IDS or api.tokens.account_ids)[:1]:
         r = api.get(f"/accounts/{a}/employees", {"first": 1}, raw=True)
         print("headers:", {k: v for k, v in r.headers.items() if k.lower() in ("hasnextpage", "endcursor", "haspreviouspage")})
         print("employees envelope:", json.dumps(shape(r.json()), indent=2))
         r = api.get(f"/accounts/{a}/branches", {"first": 1})
         print("branches envelope:", json.dumps(shape(r), indent=2))
+
+
+def accounts():
+    """Show which enableHR account(s) this token can reach (business names and ids only; no employee data)."""
+    from .client import EnableHR
+    api = EnableHR()
+    ids = api.tokens.account_ids
+    print(f"token carries {len(ids)} account id(s)")
+    me = api.get("/accounts/self") or {}
+    for k in ("id", "tradingName", "legalName", "accountName", "region", "status"):
+        print(f"  self.{k}: {me.get(k)}")
+    print("  ids:", ", ".join(ids))
+    print("  self id is in token ids:", me.get("id") in ids)
 
 
 def migrate():
@@ -63,6 +77,7 @@ if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "sync"
     if cmd == "authorize": authorize()
     elif cmd == "probe": probe()
+    elif cmd == "accounts": accounts()
     elif cmd == "migrate": migrate()
     elif cmd == "sync":
         from . import sync

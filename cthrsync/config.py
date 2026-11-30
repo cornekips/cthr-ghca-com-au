@@ -29,6 +29,9 @@ if INCLUDE_PAYROLL:
     SCOPES.append("read:employees:payroll")
 SCOPES += os.environ.get("CTHR_EXTRA_SCOPES", "").split()
 
+# Comma-separated enableHR account ids to sync. REQUIRED when the token carries more than one account.
+ACCOUNT_IDS = [a.strip() for a in os.environ.get("CTHR_ACCOUNT_IDS", "").split(",") if a.strip()]
+
 PAGE_SIZE = 100
 CA_BUNDLE = os.environ.get("CTHR_RDS_CA", os.path.join(os.path.dirname(__file__), "..", "shared", "rds-global-bundle.pem"))
 # Never soft-delete more than max(3, 20%) of a table in one run (same guard as the Visualcare sync).
