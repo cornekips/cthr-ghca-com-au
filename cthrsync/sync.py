@@ -84,6 +84,8 @@ def run(only=None):
     accounts = api.tokens.account_ids
     if not accounts:
         raise SystemExit("No account ids on the token; re-run authorize and check the user has account access.")
+    granted = api.tokens.scopes
+    log.info("granted scopes: %s", " ".join(sorted(granted)))
     conn = db.connect()
     conn.autocommit = False
     children = dict(EMPLOYEE_CHILDREN)
@@ -92,8 +94,11 @@ def run(only=None):
         if config.INCLUDE_SENSITIVE:
             children.update(SENSITIVE_CHILDREN)
     for a in accounts:
-        for table, (path, _scope) in ACCOUNT_LISTS.items():
+        for table, (path, scope) in ACCOUNT_LISTS.items():
             if only and table not in only:
+                continue
+            if scope not in granted:
+                log.warning("%s: skipped, scope %s not granted to this token", table, scope)
                 continue
             t0, start = time.time(), None
             with conn.cursor() as cur:
@@ -111,8 +116,11 @@ def run(only=None):
         with conn.cursor() as cur:
             cur.execute("SELECT id FROM hr.employees WHERE deleted_at IS NULL AND parent_id = %s", (a,))
             emp_ids = [r[0] for r in cur.fetchall()]
-        for table, (path, is_list, _scope) in children.items():
+        for table, (path, is_list, scope) in children.items():
             if only and table not in only:
+                continue
+            if scope not in granted:
+                log.warning("%s: skipped, scope %s not granted to this token", table, scope)
                 continue
             t0 = time.time()
             with conn.cursor() as cur:

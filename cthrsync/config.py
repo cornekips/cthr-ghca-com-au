@@ -20,10 +20,14 @@ INCLUDE_PAYROLL = os.environ.get("CTHR_INCLUDE_PAYROLL", "0") == "1"
 # Only meaningful when INCLUDE_PAYROLL=1: also pull payroll-details, tax-details, bank-accounts.
 INCLUDE_SENSITIVE = os.environ.get("CTHR_INCLUDE_SENSITIVE", "0") == "1"
 
-SCOPES = ["read:accounts:referencedata", "read:employees", "read:candidates",
-          "read:accounts:training", "read:employees:training", "read:users"]
+# Scopes the enableHR client "ghca" is registered for (from the invalid_scope reply, 30 Nov 2026):
+# read:accounts:referencedata, read:employees, read:employees:payroll, read:accounts:users, read:accounts, read:hubs.
+# read:candidates, read:accounts:training and read:employees:training are NOT on the client yet: ask enableHR to add
+# them, then set CTHR_EXTRA_SCOPES="read:candidates read:accounts:training read:employees:training" and re-run authorize.
+SCOPES = ["read:accounts:referencedata", "read:employees"]
 if INCLUDE_PAYROLL:
     SCOPES.append("read:employees:payroll")
+SCOPES += os.environ.get("CTHR_EXTRA_SCOPES", "").split()
 
 PAGE_SIZE = 100
 CA_BUNDLE = os.environ.get("CTHR_RDS_CA", os.path.join(os.path.dirname(__file__), "..", "shared", "rds-global-bundle.pem"))

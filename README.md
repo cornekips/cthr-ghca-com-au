@@ -45,6 +45,12 @@ Instance role policy (`xero-app-ec2-role`, add alongside `visualcare-policy`):
 6. `venv/bin/python -m cthrsync authorize` (one-off, by an enableHR user with account access; see below).
 7. `venv/bin/python -m cthrsync probe`, then `sync`. Schedule `bash .../cthrsync/scripts/run_sync.sh` in Plesk (suggest `15 */4 * * *`).
 
+## Scopes
+Client `ghca` is registered for: `read:accounts:referencedata`, `read:employees`, `read:employees:payroll`, `read:accounts:users`, `read:accounts`, `read:hubs`
+(and `manage:` versions). The sync requests only `read:accounts:referencedata` and `read:employees` (plus payroll if enabled).
+Until enableHR adds `read:candidates`, `read:accounts:training` and `read:employees:training`, the candidates, competencies, training and
+employee competency tables are skipped with a warning in the log. After they add them, set `CTHR_EXTRA_SCOPES` (see `config.py`), re-run `authorize`, and sync.
+
 ## Authorization caveats (three-legged OAuth)
 - A person must approve once. The sync then runs as that user, so use a dedicated enableHR HR-admin account, not a personal one.
 - Access tokens last 30 min. An unused refresh token expires after **14 days** and each refresh issues a new one (stored back automatically).

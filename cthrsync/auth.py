@@ -52,6 +52,11 @@ class TokenManager:
                                 "redirect_uri": config.REDIRECT_URI}))
 
     @property
+    def scopes(self):
+        sc = self._t.get("scope") or ""
+        return set(sc.split() if isinstance(sc, str) else sc)
+
+    @property
     def account_ids(self):
         return self._t.get("account_ids") or []
 
