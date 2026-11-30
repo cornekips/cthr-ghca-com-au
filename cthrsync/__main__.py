@@ -52,16 +52,20 @@ def probe():
 
 
 def accounts():
-    """Show which enableHR account(s) this token can reach (business names and ids only; no employee data)."""
-    from .client import EnableHR
+    """Identify each account the token can reach by its first branch name (reference data only; no employee data)."""
+    import requests
+    from .client import EnableHR, _items
     api = EnableHR()
     ids = api.tokens.account_ids
-    print(f"token carries {len(ids)} account id(s)")
-    me = api.get("/accounts/self") or {}
-    for k in ("id", "tradingName", "legalName", "accountName", "region", "status"):
-        print(f"  self.{k}: {me.get(k)}")
-    print("  ids:", ", ".join(ids))
-    print("  self id is in token ids:", me.get("id") in ids)
+    print(f"token carries {len(ids)} account id(s); granted scopes: {' '.join(sorted(api.tokens.scopes))}")
+    for a in ids:
+        try:
+            r = api.get(f"/accounts/{a}/branches", {"first": 1})
+            nodes = _items(r) if r else []
+            b = nodes[0] if nodes else {}
+            print(f"  {a}  branch: {b.get('name')!r} (type {b.get('type')})")
+        except requests.HTTPError as e:
+            print(f"  {a}  HTTP {e.response.status_code}")
 
 
 def migrate():
