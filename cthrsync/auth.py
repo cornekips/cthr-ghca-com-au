@@ -58,7 +58,9 @@ class TokenManager:
 
     @property
     def account_ids(self):
-        return self._t.get("account_ids") or []
+        # enablehr.yaml types accountIds as a single string; accept a list too.
+        v = self._t.get("account_ids") or []
+        return [v] if isinstance(v, str) else list(v)
 
     def access_token(self, force=False):
         if force or int(time.time()) > self._t.get("expires_at", 0) - 120:
