@@ -28,7 +28,10 @@ def upsert(cur, table, rows):
 
 
 def known_versions(cur, table):
-    cur.execute(f"SELECT id, raw_payload->>'dateUpdatedUTC' FROM hr.{table} WHERE deleted_at IS NULL")
+    # Records whose detail was 403 last time return NULL, so they are retried on every run.
+    cur.execute(f"""SELECT id, CASE WHEN raw_payload ? '_detail_forbidden' THEN NULL
+                                    ELSE raw_payload->>'dateUpdatedUTC' END
+                    FROM hr.{table} WHERE deleted_at IS NULL""")
     return dict(cur.fetchall())
 
 

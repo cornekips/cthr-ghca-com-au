@@ -3,10 +3,21 @@ import hashlib
 import json
 import logging
 import time
+from collections import Counter
+import requests
 from . import config, db
 from .client import EnableHR
 
 log = logging.getLogger("cthrsync")
+FORBIDDEN = Counter()   # table -> records enableHR refused (403) for this user
+
+# Small lookup tables: a stale row is harmless and ids can change between logins, so the 20% delete
+# guard does not apply (an empty API reply still deletes nothing).
+REFERENCE = {"branches", "employment_statuses", "employment_types", "genders", "honorifics"}
+
+
+def _forbidden(e):
+    return isinstance(e, requests.HTTPError) and e.response is not None and e.response.status_code == 403
 
 # table -> path (account-level lists; all read-only GETs from developer.enablehr.com)
 ACCOUNT_LISTS = {
@@ -58,7 +69,14 @@ def _enrich(api, cur, table, items, list_path, key=lambda i: i, parent=None):
             ver = d.get("dateUpdatedUTC")
             if ver and known.get(k) == ver:
                 unchanged.append(k); continue
-            det = api.get(f"{list_path}/{_id(d)}")
+            try:
+                det = api.get(f"{list_path}/{_id(d)}")
+            except requests.HTTPError as e:
+                if not _forbidden(e):
+                    raise
+                # The list shows the record but this user may not open it: keep the summary and carry on.
+                FORBIDDEN[table] += 1
+                det = {"_detail_forbidden": True}
             if isinstance(det, dict):
                 d = {**d, **det}
         rows.append((k, parent, d))
@@ -66,14 +84,14 @@ def _enrich(api, cur, table, items, list_path, key=lambda i: i, parent=None):
     return rows
 
 
-def _soft_delete(cur, table, run_start, seen):
+def _soft_delete(cur, table, run_start, seen, guard=True):
     cur.execute(f"SELECT count(*) FROM hr.{table} WHERE deleted_at IS NULL")
     total = cur.fetchone()[0]
     cur.execute(f"SELECT count(*) FROM hr.{table} WHERE deleted_at IS NULL AND last_seen_at < %s", (run_start,))
     stale = cur.fetchone()[0]
     if seen == 0 and total:
         log.warning("%s: API returned nothing; deleting nothing", table); return 0
-    if stale > max(3, config.MAX_DELETE_FRACTION * total):
+    if guard and stale > max(3, config.MAX_DELETE_FRACTION * total):
         log.warning("%s: %d of %d rows would be soft-deleted, over the guard; skipped", table, stale, total); return 0
     cur.execute(f"UPDATE hr.{table} SET deleted_at = now() WHERE deleted_at IS NULL AND last_seen_at < %s", (run_start,))
     return stale
@@ -111,14 +129,22 @@ def run(only=None):
             t0, start = time.time(), None
             with conn.cursor() as cur:
                 cur.execute("SELECT now()"); start = cur.fetchone()[0]
-                items = list(api.paginate(path.format(a=a)))
+                try:
+                    items = list(api.paginate(path.format(a=a)))
+                except requests.HTTPError as e:
+                    if not _forbidden(e):
+                        raise
+                    log.warning("%s: 403 for this user, skipped", table)
+                    conn.rollback()
+                    continue
                 rows = _enrich(api, cur, table, items, path.format(a=a), parent=a)
                 db.upsert(cur, table, rows)
-                gone = _soft_delete(cur, table, start, len(items))
+                gone = _soft_delete(cur, table, start, len(items), guard=table not in REFERENCE)
                 cur.execute("INSERT INTO hr.sync_runs(table_name, row_count, deleted, seconds) VALUES (%s,%s,%s,%s)",
                             (table, len(rows), gone, round(time.time() - t0, 1)))
             conn.commit()
-            log.info("%s: %d rows (%d soft-deleted) in %.1fs", table, len(rows), gone, time.time() - t0)
+            log.info("%s: %d rows (%d soft-deleted) in %.1fs%s", table, len(rows), gone, time.time() - t0,
+                     f"; {FORBIDDEN[table]} records without detail (403)" if FORBIDDEN[table] else "")
         if only and "employees" not in only and not any(t in children for t in only):
             continue
         with conn.cursor() as cur:
@@ -137,14 +163,20 @@ def run(only=None):
             for e in emp_ids:
                 p = path.format(a=a, e=e)
                 with conn.cursor() as cur:
-                    if is_list:   # child ids are namespaced by employee so they cannot collide
-                        items = list(api.paginate(p))
-                        rows = _enrich(api, cur, table, items, p, key=lambda i, e=e: f"{e}:{i}", parent=e)
-                        n += len(items)
-                    else:
-                        body = api.get(p)
-                        rows = [(e, e, body)] if body else []
-                        n += len(rows)
+                    try:
+                        if is_list:   # child ids are namespaced by employee so they cannot collide
+                            items = list(api.paginate(p))
+                            rows = _enrich(api, cur, table, items, p, key=lambda i, e=e: f"{e}:{i}", parent=e)
+                            n += len(items)
+                        else:
+                            body = api.get(p)
+                            rows = [(e, e, body)] if body else []
+                            n += len(rows)
+                    except requests.HTTPError as ex:
+                        if not _forbidden(ex):
+                            raise
+                        FORBIDDEN[table] += 1   # this employee's records are closed to this user
+                        continue
                     db.upsert(cur, table, rows)
             with conn.cursor() as cur:
                 # an employee's children only count as gone when that employee was checked this run
@@ -152,5 +184,6 @@ def run(only=None):
                 cur.execute("INSERT INTO hr.sync_runs(table_name, row_count, deleted, seconds) VALUES (%s,%s,%s,%s)",
                             (table, n, gone, round(time.time() - t0, 1)))
             conn.commit()
-            log.info("%s: %d rows over %d employees in %.1fs", table, n, len(emp_ids), time.time() - t0)
+            log.info("%s: %d rows over %d employees in %.1fs%s", table, n, len(emp_ids), time.time() - t0,
+                     f"; {FORBIDDEN[table]} employees refused (403)" if FORBIDDEN[table] else "")
     conn.close()
