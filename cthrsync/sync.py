@@ -50,7 +50,18 @@ SENSITIVE_CHILDREN = {
 # Tables whose list gives only a summary; the full record is GET {list_path}/{id} (per enablehr.yaml).
 # Detail is fetched only when the summary's dateUpdatedUTC differs from what we hold.
 DETAIL = {"employees", "candidates", "competencies", "training_groups", "training_roles",
-          "employee_competencies", "employee_notes"}
+          "employee_competencies"}
+if config.INCLUDE_NOTE_CONTENT:      # note detail is where the free-text body lives
+    DETAIL.add("employee_notes")
+
+# Ids of these lookup tables differ between logins/calls, so key them by name (genders and branches are stable).
+NATURAL_KEY = {"employment_statuses", "employment_types", "honorifics"}
+
+
+def _row_key(table, d):
+    if table in NATURAL_KEY and (d.get("name") or d.get("key")):
+        return str(d.get("name") or d.get("key"))
+    return _id(d)
 
 
 def _id(d):
@@ -64,7 +75,7 @@ def _enrich(api, cur, table, items, list_path, key=lambda i: i, parent=None):
     known = db.known_versions(cur, table) if table in DETAIL else {}
     rows, unchanged = [], []
     for d in items:
-        k = key(_id(d))
+        k = key(_row_key(table, d))
         if table in DETAIL:
             ver = d.get("dateUpdatedUTC")
             if ver and known.get(k) == ver:

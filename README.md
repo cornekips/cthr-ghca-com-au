@@ -45,6 +45,10 @@ Instance role policy (`xero-app-ec2-role`, add alongside `visualcare-policy`):
 6. `venv/bin/python -m cthrsync authorize` (one-off, by an enableHR user with account access; see below).
 7. `venv/bin/python -m cthrsync probe`, then `sync`. Schedule `bash .../cthrsync/scripts/run_sync.sh` in Plesk (suggest `15 */4 * * *`).
 
+## HR notes
+By default only note metadata is stored (topic, contact type, author, dates). The note body (`content`) can include sensitive HR matters, so
+it is not copied. Set `CTHR_INCLUDE_NOTE_CONTENT=1` only with HR's approval, and restrict that table in Metabase.
+
 ## Scopes
 Client `ghca` is registered for: `read:accounts:referencedata`, `read:employees`, `read:employees:payroll`, `read:accounts:users`, `read:accounts`, `read:hubs`
 (and `manage:` versions). The sync requests only `read:accounts:referencedata` and `read:employees` (plus payroll if enabled).

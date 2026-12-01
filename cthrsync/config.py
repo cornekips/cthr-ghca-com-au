@@ -17,6 +17,8 @@ API_BASE = "https://rest.enablehr.com"
 # Payroll scope covers leave balances, payroll, tax (TFN masked) and bank details.
 # Off by default: turn on deliberately, and restrict who can read those tables in Metabase.
 INCLUDE_PAYROLL = os.environ.get("CTHR_INCLUDE_PAYROLL", "0") == "1"
+# HR note bodies (free text, includes notes flagged "sensitive"). Off: only topic, contact type, author and dates are stored.
+INCLUDE_NOTE_CONTENT = os.environ.get("CTHR_INCLUDE_NOTE_CONTENT", "0") == "1"
 # Only meaningful when INCLUDE_PAYROLL=1: also pull payroll-details, tax-details, bank-accounts.
 INCLUDE_SENSITIVE = os.environ.get("CTHR_INCLUDE_SENSITIVE", "0") == "1"
 
