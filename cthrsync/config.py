@@ -10,9 +10,12 @@ SECRET_DB = os.environ.get("CTHR_SECRET_DB", "cthr/db/credentials")           # 
 
 REDIRECT_URI = os.environ.get(
     "CTHR_REDIRECT_URI", "https://cthr.ghca.com.au/integration/oauth2/redirect_uri")
-AUTH_URL = "https://login.enablehr.com/oauth/authorize"
-TOKEN_URL = "https://login.enablehr.com/oauth/token"
-API_BASE = "https://rest.enablehr.com"
+# enablehr.yaml lists two servers, rest.enablehr.com and rest.citationhr.com. Use "citationhr" only if the
+# vendor confirms the client's scopes live on the Citation HR login server (tokens are per server).
+APPLICATION = os.environ.get("CTHR_APPLICATION", "enablehr")
+AUTH_URL = f"https://login.{APPLICATION}.com/oauth/authorize"
+TOKEN_URL = f"https://login.{APPLICATION}.com/oauth/token"
+API_BASE = f"https://rest.{APPLICATION}.com"
 
 # Payroll scope covers leave balances, payroll, tax (TFN masked) and bank details.
 # Off by default: turn on deliberately, and restrict who can read those tables in Metabase.
