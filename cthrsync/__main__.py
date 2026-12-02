@@ -69,12 +69,14 @@ def accounts():
 
 
 def migrate():
+    """Apply sql/schema.sql (tables) then sql/reporting_views.sql (views for Metabase)."""
     from . import db
-    sql = open(os.path.join(os.path.dirname(__file__), "..", "sql", "schema.sql")).read()
+    base = os.path.join(os.path.dirname(__file__), "..", "sql")
     conn = db.connect()
     with conn, conn.cursor() as cur:
-        cur.execute(sql)
-    print("schema applied")
+        for f in ("schema.sql", "reporting_views.sql"):
+            cur.execute(open(os.path.join(base, f)).read())
+    print("schema and reporting views applied")
 
 
 if __name__ == "__main__":

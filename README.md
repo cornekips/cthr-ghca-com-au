@@ -45,6 +45,14 @@ Instance role policy (`xero-app-ec2-role`, add alongside `visualcare-policy`):
 6. `venv/bin/python -m cthrsync authorize` (one-off, by an enableHR user with account access; see below).
 7. `venv/bin/python -m cthrsync probe`, then `sync`. Schedule `bash .../cthrsync/scripts/run_sync.sh` in Plesk (suggest `15 */4 * * *`).
 
+## Reporting views and the Metabase login
+Metabase should read the `reporting.*` views, not `hr.*`. The views (`sql/reporting_views.sql`, applied by `migrate`) expose names, status, type,
+department, position, dates, competency status and expiry, and candidates. They do **not** expose date of birth, street address, contacts,
+emergency contacts, email addresses, gender, licence or document numbers, or note text. `employees.home_state` (state only) is the one
+address-derived column. `sql/readonly_role.sql` creates `ctrhr_readonly`, which can read only those views and cannot write.
+Order: deploy, run `migrate` (creates the views as `ctrhr_user`), run `readonly_role.sql` as `postgresmaster`, set the role's password in DBeaver
+(never in git), repoint the dashboard cards at the views, then change the Metabase connection to `ctrhr_readonly`.
+
 ## HR notes
 By default only note metadata is stored (topic, contact type, author, dates). The note body (`content`) can include sensitive HR matters, so
 it is not copied. Set `CTHR_INCLUDE_NOTE_CONTENT=1` only with HR's approval, and restrict that table in Metabase.
