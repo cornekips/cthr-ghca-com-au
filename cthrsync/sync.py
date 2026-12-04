@@ -96,6 +96,8 @@ def _enrich(api, cur, table, items, list_path, key=lambda i: i, parent=None):
 
 
 def _soft_delete(cur, table, run_start, seen, guard=True):
+    if config.SKIP_DELETES:
+        log.warning("%s: CTHR_SKIP_DELETES is set; not soft-deleting anything", table); return 0
     cur.execute(f"SELECT count(*) FROM hr.{table} WHERE deleted_at IS NULL")
     total = cur.fetchone()[0]
     cur.execute(f"SELECT count(*) FROM hr.{table} WHERE deleted_at IS NULL AND last_seen_at < %s", (run_start,))

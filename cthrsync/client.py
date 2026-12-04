@@ -52,10 +52,16 @@ class EnableHR:
     def paginate(self, path, params=None):
         """Yield every item of a cursor-paginated list endpoint (first/after)."""
         params = dict(params or {}, first=config.PAGE_SIZE)
+        page = 0
         while True:
             r = self.get(path, params, raw=True)
             if r is None:
-                return
+                if page == 0:
+                    return          # endpoint or parent record not found: genuinely empty
+                # A 404 part-way through would silently truncate the list, and the sync treats a short list
+                # as "the rest were deleted". Fail loudly instead.
+                raise RuntimeError(f"{path}: 404 on page {page + 1}; the list is incomplete, refusing to continue")
+            page += 1
             body = r.json()
             items = _items(body)
             yield from items

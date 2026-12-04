@@ -1,4 +1,4 @@
-"""Commands:  authorize | accounts | sync [table ...] | probe | migrate
+"""Commands:  authorize | accounts | sync [table ...] | probe | diagnose | migrate
 Run from the app root:  venv/bin/python -m cthrsync <command>
 """
 import json
@@ -68,6 +68,60 @@ def accounts():
             print(f"  {a}  HTTP {e.response.status_code}")
 
 
+def diagnose():
+    """Read-only. Compare what enableHR returns now with what the database holds, to find out why people vanished.
+    Prints counts only (no names, ids or personal data). Does not write to the database or to enableHR."""
+    import collections
+    import requests
+    from . import db
+    from .client import EnableHR
+    api = EnableHR()
+    accts = config.ACCOUNT_IDS or api.tokens.account_ids
+    if len(accts) != 1:
+        sys.exit(f"token carries {len(accts)} accounts; set CTHR_ACCOUNT_IDS first")
+    a = accts[0]
+    print("granted scopes:", " ".join(sorted(api.tokens.scopes)))
+    items = list(api.paginate(f"/accounts/{a}/employees"))
+    by = collections.Counter((i.get("employmentStatus") or "(no status in list)",
+                              (i.get("ownerBranch") or {}).get("name") or "(no branch in list)") for i in items)
+    print(f"\nAPI list now: {len(items)} employee records")
+    for (st, br), n in sorted(by.items(), key=lambda x: (x[0][0], -x[1])):
+        print(f"  {st:<16} {br:<34} {n}")
+    api_ids = {str(i.get("id")) for i in items}
+
+    conn = db.connect()
+    with conn, conn.cursor() as cur:
+        cur.execute("""SELECT coalesce(raw_payload->>'employmentStatus','?'), deleted_at IS NOT NULL, count(*)
+                       FROM hr.employees GROUP BY 1, 2 ORDER BY 1, 2""")
+        print("\nDatabase (status, soft-deleted?, rows):")
+        for st, dele, n in cur.fetchall():
+            print(f"  {st:<16} {'SOFT-DELETED' if dele else 'live':<13} {n}")
+        cur.execute("""SELECT date_trunc('hour', deleted_at AT TIME ZONE 'Australia/Sydney'), count(*)
+                       FROM hr.employees WHERE deleted_at IS NOT NULL GROUP BY 1 ORDER BY 1""")
+        print("\nWhen rows were soft-deleted (Sydney time, by hour):")
+        for h, n in cur.fetchall():
+            print(f"  {h:%Y-%m-%d %H:00}  {n}")
+        cur.execute("SELECT id FROM hr.employees WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC LIMIT 12")
+        ids = [r[0] for r in cur.fetchall()]
+        cur.execute("SELECT count(*) FROM hr.employees WHERE deleted_at IS NULL")
+        live = cur.fetchone()[0]
+        cur.execute("SELECT id FROM hr.employees WHERE deleted_at IS NULL")
+        live_ids = {r[0] for r in cur.fetchall()}
+    print(f"\nLive rows in database: {live}. Live rows the API list no longer returns: {len(live_ids - api_ids)}.")
+    print("\nCan the most recently soft-deleted employees still be opened one by one? (HTTP status only)")
+    res = collections.Counter()
+    for i in ids:
+        try:
+            r = api.get(f"/accounts/{a}/employees/{i}")
+            res["200 (still exists; missing from the list only)" if r else "404 (gone in enableHR)"] += 1
+        except requests.HTTPError as e:
+            res[f"{e.response.status_code} (not allowed for this user)"] += 1
+    for k, n in res.items():
+        print(f"  {k}: {n}")
+    print("\nHow to read this: 200s mean the people still exist and the list is incomplete (permissions or API),"
+          " so the sync wrongly hid them. 404s mean enableHR really removed them.")
+
+
 def migrate():
     """Apply sql/schema.sql (tables) then sql/reporting_views.sql (views for Metabase)."""
     from . import db
@@ -83,6 +137,7 @@ if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "sync"
     if cmd == "authorize": authorize()
     elif cmd == "probe": probe()
+    elif cmd == "diagnose": diagnose()
     elif cmd == "accounts": accounts()
     elif cmd == "migrate": migrate()
     elif cmd == "sync":

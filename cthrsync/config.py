@@ -39,5 +39,9 @@ ACCOUNT_IDS = [a.strip() for a in os.environ.get("CTHR_ACCOUNT_IDS", "").split("
 
 PAGE_SIZE = 100
 CA_BUNDLE = os.environ.get("CTHR_RDS_CA", os.path.join(os.path.dirname(__file__), "..", "shared", "rds-global-bundle.pem"))
-# Never soft-delete more than max(3, 20%) of a table in one run (same guard as the Visualcare sync).
-MAX_DELETE_FRACTION = 0.20
+# Never soft-delete more than max(3, 3%) of a table in one run. enableHR terminates people rather than deleting
+# them, so a larger drop almost always means the API returned an incomplete list (not that staff vanished).
+# Override with CTHR_MAX_DELETE_FRACTION (e.g. 0.2 for a deliberate large clean-up).
+MAX_DELETE_FRACTION = float(os.environ.get("CTHR_MAX_DELETE_FRACTION", "0.03"))
+# Emergency switch: CTHR_SKIP_DELETES=1 makes a sync add and update rows but never soft-delete any.
+SKIP_DELETES = os.environ.get("CTHR_SKIP_DELETES", "0") == "1"

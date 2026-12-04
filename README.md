@@ -79,3 +79,12 @@ Child rows are keyed `employeeId:itemId`. Leave balances, payroll, tax and bank 
 ## Still to do after the first real run
 Run `probe` once to confirm live responses match the spec, then add typed `reporting.*` views (headcount by branch/status/type,
 tenure, leave liability, competency expiry/compliance) on top of `hr.*`.
+
+## If staff numbers suddenly drop
+
+The sync only soft-deletes (sets `deleted_at`); nothing is lost, and rows come back automatically when enableHR returns them again.
+1. Stop the scheduled task (or set `CTHR_SKIP_DELETES=1` in `scripts/run_sync.sh`) so it stops hiding people.
+2. Run `venv/bin/python -m cthrsync diagnose` (read-only, prints counts only). 200s on the sample of soft-deleted employees mean the
+   people still exist and the list was incomplete (usually the signed-in enableHR user's access, or an API fault). 404s mean enableHR removed them.
+3. Fix the cause, run `venv/bin/python -m cthrsync sync` once, then re-enable the schedule.
+A run now refuses to soft-delete more than max(3, 3%) of a table (`CTHR_MAX_DELETE_FRACTION`), and a 404 part-way through a list fails the run.
