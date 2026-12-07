@@ -40,19 +40,29 @@ SELECT
   e.synced_at
 FROM hr.employees e
 WHERE e.deleted_at IS NULL
-  -- enableHR holds blank shells (no name, number, date of birth or contacts, but a branch, type and start date),
-  -- e.g. converted candidates who never completed onboarding. enableHR reports them with status Current, but they are
-  -- not people on the books and HR's own "current records" screen leaves them out. They are excluded here so that
-  -- headcount, turnover, attrition and training are not inflated; see reporting.blank_employee_records.
-  -- Records enableHR will not open for this login (403) keep only a summary, so they are kept, not treated as blank.
-  AND (nullif(trim(e.raw_payload->>'firstName'), '') IS NOT NULL
-       OR nullif(trim(e.raw_payload->>'surname'), '') IS NOT NULL
-       OR e.raw_payload ? '_detail_forbidden');
+  -- Two kinds of record are excluded so headcount, turnover, attrition and training are not inflated (see
+  -- reporting.excluded_employee_records, which lists them for HR to clean up in enableHR):
+  --  1. Blank shells: no name, number, date of birth or contacts, but a branch, type and start date (for example converted
+  --     candidates who never completed onboarding). enableHR reports them as Current; its own current-records screen omits them.
+  --  2. Current records with a name but no employee number AND no position title (not onboarded yet, or test records). Only
+  --     Current records: leavers with the same gaps really worked here and stay counted.
+  -- Records enableHR will not open for this login (403) keep only a summary, so they are kept, not treated as excluded.
+  AND NOT (NOT (e.raw_payload ? '_detail_forbidden') AND (
+        (nullif(trim(e.raw_payload->>'firstName'), '') IS NULL AND nullif(trim(e.raw_payload->>'surname'), '') IS NULL)
+        OR (coalesce(e.raw_payload->>'employmentStatus', '') = 'Current'
+            AND nullif(trim(e.raw_payload->>'employeeNumber'), '') IS NULL
+            AND nullif(trim(e.raw_payload->>'positionTitle'), '') IS NULL)));
 
--- The excluded blank records, so HR can find and clean them up in enableHR. Contains no personal data (they have none).
-CREATE OR REPLACE VIEW reporting.blank_employee_records AS
+-- The excluded records, so HR can find and tidy them in enableHR. Names are included for the named ones (as in reporting.employees).
+DROP VIEW IF EXISTS reporting.blank_employee_records;
+CREATE OR REPLACE VIEW reporting.excluded_employee_records AS
 SELECT
   e.id                                                           AS employee_id,
+  CASE WHEN nullif(trim(e.raw_payload->>'firstName'), '') IS NULL AND nullif(trim(e.raw_payload->>'surname'), '') IS NULL
+       THEN 'Blank record: no name recorded'
+       ELSE 'Current with no employee number or position title' END AS reason,
+  nullif(trim(concat_ws(' ', nullif(trim(e.raw_payload->>'firstName'), ''),
+                             nullif(trim(e.raw_payload->>'surname'), ''))), '') AS full_name,
   e.raw_payload->>'employmentStatus'                             AS status,
   replace(coalesce(e.raw_payload->>'employmentType', '(not recorded)'), '_', ' ') AS employment_type_label,
   coalesce(e.raw_payload->'ownerBranch'->>'name', '(not recorded)') AS department,
@@ -62,9 +72,12 @@ SELECT
   e.synced_at
 FROM hr.employees e
 WHERE e.deleted_at IS NULL
-  AND nullif(trim(e.raw_payload->>'firstName'), '') IS NULL
-  AND nullif(trim(e.raw_payload->>'surname'), '') IS NULL
-  AND NOT (e.raw_payload ? '_detail_forbidden');
+  AND NOT (e.raw_payload ? '_detail_forbidden')
+  AND (
+        (nullif(trim(e.raw_payload->>'firstName'), '') IS NULL AND nullif(trim(e.raw_payload->>'surname'), '') IS NULL)
+        OR (coalesce(e.raw_payload->>'employmentStatus', '') = 'Current'
+            AND nullif(trim(e.raw_payload->>'employeeNumber'), '') IS NULL
+            AND nullif(trim(e.raw_payload->>'positionTitle'), '') IS NULL));
 
 CREATE OR REPLACE VIEW reporting.employee_competencies AS
 SELECT
