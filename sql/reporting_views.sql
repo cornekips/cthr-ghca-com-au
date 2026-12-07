@@ -39,7 +39,32 @@ SELECT
   (e.raw_payload ? '_detail_forbidden')                          AS detail_restricted,
   e.synced_at
 FROM hr.employees e
-WHERE e.deleted_at IS NULL;
+WHERE e.deleted_at IS NULL
+  -- enableHR holds blank shells (no name, number, date of birth or contacts, but a branch, type and start date),
+  -- e.g. converted candidates who never completed onboarding. enableHR reports them with status Current, but they are
+  -- not people on the books and HR's own "current records" screen leaves them out. They are excluded here so that
+  -- headcount, turnover, attrition and training are not inflated; see reporting.blank_employee_records.
+  -- Records enableHR will not open for this login (403) keep only a summary, so they are kept, not treated as blank.
+  AND (nullif(trim(e.raw_payload->>'firstName'), '') IS NOT NULL
+       OR nullif(trim(e.raw_payload->>'surname'), '') IS NOT NULL
+       OR e.raw_payload ? '_detail_forbidden');
+
+-- The excluded blank records, so HR can find and clean them up in enableHR. Contains no personal data (they have none).
+CREATE OR REPLACE VIEW reporting.blank_employee_records AS
+SELECT
+  e.id                                                           AS employee_id,
+  e.raw_payload->>'employmentStatus'                             AS status,
+  replace(coalesce(e.raw_payload->>'employmentType', '(not recorded)'), '_', ' ') AS employment_type_label,
+  coalesce(e.raw_payload->'ownerBranch'->>'name', '(not recorded)') AS department,
+  nullif(e.raw_payload->>'commencementDate', '')::timestamptz    AS start_date,
+  nullif(e.raw_payload->>'dateCreatedUTC', '')::timestamptz      AS created_date,
+  nullif(e.raw_payload->>'conversionDateUTC', '')                AS conversion_date,
+  e.synced_at
+FROM hr.employees e
+WHERE e.deleted_at IS NULL
+  AND nullif(trim(e.raw_payload->>'firstName'), '') IS NULL
+  AND nullif(trim(e.raw_payload->>'surname'), '') IS NULL
+  AND NOT (e.raw_payload ? '_detail_forbidden');
 
 CREATE OR REPLACE VIEW reporting.employee_competencies AS
 SELECT
