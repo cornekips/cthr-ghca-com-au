@@ -40,25 +40,31 @@ SELECT
   e.synced_at
 FROM hr.employees e
 WHERE e.deleted_at IS NULL
-  -- Two kinds of record are excluded so headcount, turnover, attrition and training are not inflated (see
+  -- Records are excluded so headcount, turnover, attrition and training are not inflated (see
   -- reporting.excluded_employee_records, which lists them for HR to clean up in enableHR):
   --  1. Blank shells: no name, number, date of birth or contacts, but a branch, type and start date (for example converted
   --     candidates who never completed onboarding). enableHR reports them as Current; its own current-records screen omits them.
   --  2. Current records with a name but no employee number AND no position title (not onboarded yet, or test records). Only
   --     Current records: leavers with the same gaps really worked here and stay counted.
-  -- Records enableHR will not open for this login (403) keep only a summary, so they are kept, not treated as excluded.
-  AND NOT (NOT (e.raw_payload ? '_detail_forbidden') AND (
-        (nullif(trim(e.raw_payload->>'firstName'), '') IS NULL AND nullif(trim(e.raw_payload->>'surname'), '') IS NULL)
-        OR (coalesce(e.raw_payload->>'employmentStatus', '') = 'Current'
-            AND nullif(trim(e.raw_payload->>'employeeNumber'), '') IS NULL
-            AND nullif(trim(e.raw_payload->>'positionTitle'), '') IS NULL)));
+  --  3. Branches that are not part of GHCA workforce reporting: 'Open Sky Psychology' and the '|Testing Branch' (test data).
+  --     enableHR's own current-records list leaves these out too. Edit the list in both views below to change this.
+  -- Records enableHR will not open for this login (403) keep only a summary, so rules 1 and 2 do not apply to them.
+  AND NOT (
+        (NOT (e.raw_payload ? '_detail_forbidden') AND (
+            (nullif(trim(e.raw_payload->>'firstName'), '') IS NULL AND nullif(trim(e.raw_payload->>'surname'), '') IS NULL)
+            OR (coalesce(e.raw_payload->>'employmentStatus', '') = 'Current'
+                AND nullif(trim(e.raw_payload->>'employeeNumber'), '') IS NULL
+                AND nullif(trim(e.raw_payload->>'positionTitle'), '') IS NULL)))
+        OR coalesce(e.raw_payload->'ownerBranch'->>'name', '') IN ('Open Sky Psychology', '|Testing Branch'));
 
 -- The excluded records, so HR can find and tidy them in enableHR. Names are included for the named ones (as in reporting.employees).
 DROP VIEW IF EXISTS reporting.blank_employee_records;
 CREATE OR REPLACE VIEW reporting.excluded_employee_records AS
 SELECT
   e.id                                                           AS employee_id,
-  CASE WHEN nullif(trim(e.raw_payload->>'firstName'), '') IS NULL AND nullif(trim(e.raw_payload->>'surname'), '') IS NULL
+  CASE WHEN coalesce(e.raw_payload->'ownerBranch'->>'name', '') IN ('Open Sky Psychology', '|Testing Branch')
+       THEN 'Branch left out of GHCA workforce reporting'
+       WHEN nullif(trim(e.raw_payload->>'firstName'), '') IS NULL AND nullif(trim(e.raw_payload->>'surname'), '') IS NULL
        THEN 'Blank record: no name recorded'
        ELSE 'Current with no employee number or position title' END AS reason,
   nullif(trim(concat_ws(' ', nullif(trim(e.raw_payload->>'firstName'), ''),
@@ -72,12 +78,13 @@ SELECT
   e.synced_at
 FROM hr.employees e
 WHERE e.deleted_at IS NULL
-  AND NOT (e.raw_payload ? '_detail_forbidden')
   AND (
-        (nullif(trim(e.raw_payload->>'firstName'), '') IS NULL AND nullif(trim(e.raw_payload->>'surname'), '') IS NULL)
-        OR (coalesce(e.raw_payload->>'employmentStatus', '') = 'Current'
-            AND nullif(trim(e.raw_payload->>'employeeNumber'), '') IS NULL
-            AND nullif(trim(e.raw_payload->>'positionTitle'), '') IS NULL));
+        (NOT (e.raw_payload ? '_detail_forbidden') AND (
+            (nullif(trim(e.raw_payload->>'firstName'), '') IS NULL AND nullif(trim(e.raw_payload->>'surname'), '') IS NULL)
+            OR (coalesce(e.raw_payload->>'employmentStatus', '') = 'Current'
+                AND nullif(trim(e.raw_payload->>'employeeNumber'), '') IS NULL
+                AND nullif(trim(e.raw_payload->>'positionTitle'), '') IS NULL)))
+        OR coalesce(e.raw_payload->'ownerBranch'->>'name', '') IN ('Open Sky Psychology', '|Testing Branch'));
 
 CREATE OR REPLACE VIEW reporting.employee_competencies AS
 SELECT
