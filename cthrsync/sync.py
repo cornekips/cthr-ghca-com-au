@@ -95,6 +95,35 @@ def _enrich(api, cur, table, items, list_path, key=lambda i: i, parent=None):
     return rows
 
 
+def _fetch_list(api, cur, table, path, parent):
+    """Fetch an account-level list. If it is missing more of the records we already hold than the delete guard would allow,
+    enableHR has probably returned an incomplete list, so refetch (it has come back complete minutes later). Returns the
+    most complete list seen. The soft-delete guard still applies afterwards."""
+    items = list(api.paginate(path))
+    if table in REFERENCE or config.LIST_RETRIES <= 0:
+        return items
+    cur.execute(f"SELECT id FROM hr.{table} WHERE deleted_at IS NULL AND parent_id = %s", (parent,))
+    live = {r[0] for r in cur.fetchall()}
+    if not live:
+        return items
+    allowed = max(3, config.MAX_DELETE_FRACTION * len(live))
+    missing = lambda lst: len(live - {_id(d) for d in lst})
+    best, best_missing = items, missing(items)
+    tries = 0
+    while best_missing > allowed and tries < config.LIST_RETRIES:
+        tries += 1
+        log.warning("%s: list looks incomplete (%d of %d known records missing); refetching in %ds (try %d of %d)",
+                    table, best_missing, len(live), config.LIST_RETRY_WAIT, tries, config.LIST_RETRIES)
+        time.sleep(config.LIST_RETRY_WAIT)
+        again = list(api.paginate(path))
+        m = missing(again)
+        if m < best_missing:
+            best, best_missing = again, m
+    if tries and best_missing <= allowed:
+        log.info("%s: complete list obtained after %d refetch(es)", table, tries)
+    return best
+
+
 def _soft_delete(cur, table, run_start, seen, guard=True):
     if config.SKIP_DELETES:
         log.warning("%s: CTHR_SKIP_DELETES is set; not soft-deleting anything", table); return 0
@@ -143,7 +172,7 @@ def run(only=None):
             with conn.cursor() as cur:
                 cur.execute("SELECT now()"); start = cur.fetchone()[0]
                 try:
-                    items = list(api.paginate(path.format(a=a)))
+                    items = _fetch_list(api, cur, table, path.format(a=a), a)
                 except requests.HTTPError as e:
                     if not _forbidden(e):
                         raise

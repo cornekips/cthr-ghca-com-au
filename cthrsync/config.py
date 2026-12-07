@@ -45,3 +45,8 @@ CA_BUNDLE = os.environ.get("CTHR_RDS_CA", os.path.join(os.path.dirname(__file__)
 MAX_DELETE_FRACTION = float(os.environ.get("CTHR_MAX_DELETE_FRACTION", "0.03"))
 # Emergency switch: CTHR_SKIP_DELETES=1 makes a sync add and update rows but never soft-delete any.
 SKIP_DELETES = os.environ.get("CTHR_SKIP_DELETES", "0") == "1"
+# enableHR sometimes returns an incomplete list (seen 3-4 Dec and 7 Dec 2026: 25-57 records short, then complete minutes later).
+# When a list is short of records we already hold by more than the delete guard allows, refetch it this many times,
+# waiting this many seconds between tries, before the sync decides anything.
+LIST_RETRIES = int(os.environ.get("CTHR_LIST_RETRIES", "3"))
+LIST_RETRY_WAIT = int(os.environ.get("CTHR_LIST_RETRY_WAIT", "30"))

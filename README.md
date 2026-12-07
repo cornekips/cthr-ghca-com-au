@@ -88,3 +88,4 @@ The sync only soft-deletes (sets `deleted_at`); nothing is lost, and rows come b
    people still exist and the list was incomplete (usually the signed-in enableHR user's access, or an API fault). 404s mean enableHR removed them.
 3. Fix the cause, run `venv/bin/python -m cthrsync sync` once, then re-enable the schedule.
 A run now refuses to soft-delete more than max(3, 3%) of a table (`CTHR_MAX_DELETE_FRACTION`), and a 404 part-way through a list fails the run.
+Because enableHR has intermittently returned incomplete lists (3, 4 and 7 Dec 2026), a list that is short of known records by more than the guard allows is refetched up to `CTHR_LIST_RETRIES` times (default 3), `CTHR_LIST_RETRY_WAIT` seconds apart (default 30).
