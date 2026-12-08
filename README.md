@@ -89,18 +89,3 @@ The sync only soft-deletes (sets `deleted_at`); nothing is lost, and rows come b
 3. Fix the cause, run `venv/bin/python -m cthrsync sync` once, then re-enable the schedule.
 A run now refuses to soft-delete more than max(3, 3%) of a table (`CTHR_MAX_DELETE_FRACTION`), and a 404 part-way through a list fails the run.
 Because enableHR has intermittently returned incomplete lists (3, 4 and 7 Dec 2026), a list that is short of known records by more than the guard allows is refetched up to `CTHR_LIST_RETRIES` times (default 3), `CTHR_LIST_RETRY_WAIT` seconds apart (default 30).
-
-## Staff communications (HubSpot and ClickSend)
-`python -m cthrsync comms` reads **Current** staff (same definition as `reporting.employees`, so the count matches the dashboard) with the
-existing `cthr/db/credentials` login. It sets contact properties in HubSpot (`staff_department`, `citation_hr_status`, `citation_hr_employment_type`, `citation_hr_id`);
-the **dynamic** HubSpot lists `Current GHCA Employees` (ID 455) and `Current GHCA Contractors` (456) filter on them, so leavers drop out by themselves.
-Two ClickSend SMS lists are kept in step: `GHCA Staff - Current Employees` / `GHCA Staff - Current Contractors`.
-Contract and LabourHire employment types are contractors. A leaver who already exists in HubSpot has their status updated to Terminated (never deleted, never created).
-Emergency contacts are never read; names, emails and numbers are never logged.
-
-One-off setup: HubSpot contact properties and the two dynamic lists (created 8 Dec 2026);
-existing secret `visualcare/hubspot/token` (key `token`; scopes crm.objects.contacts read and write are enough, no lists scopes). The `visualcare-policy` already allows it.
-Run order: `comms-probe` (keys only: confirm where emails and mobiles sit), `comms` (plan, counts only), `comms --limit 5 --send`, then `comms --send`.
-Safety: stops if fewer than 50 Current staff are read, or if a run would remove more than max(3, 10%) of a list (`--allow-large-removals` to override).
-ClickSend endpoints follow the Visualcare sync and are unverified: test with `--only clicksend --limit 5 --send` first.
-Tests: `python3 tests/test_comms.py`.
