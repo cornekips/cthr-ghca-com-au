@@ -5,12 +5,13 @@ Commands (run from the app root, as the site user, with AWS_REGION=ap-southeast-
   venv/bin/python -m cthrsync comms                  PLAN ONLY: counts of what would change. Nothing is written.
   venv/bin/python -m cthrsync comms --send           apply to HubSpot and ClickSend
   options: --limit N (at most N creates/updates/list changes per target, for a first test)
-           --only hubspot|clicksend   --allow-large-removals   --skip-clicksend
+           --only hubspot|clicksend   --allow-large-removals (ClickSend only)
 
 Who is included: exactly the people in reporting.employees with is_current = true (so the count matches the dashboard, 110 on 7 Dec 2026).
-Employment type Contract or LabourHire goes to the contractor lists; everyone else to the employee lists.
-Someone whose status stops being Current is removed from the lists on the next run. Nobody is ever deleted from HubSpot or ClickSend CRM-wide:
-only list membership changes (ClickSend: only contacts this sync created, marked custom_1 = "cthr:<id>").
+HubSpot lists are dynamic: 'Current GHCA Employees' and 'Current GHCA Contractors' filter on citation_hr_status and citation_hr_employment_type
+(Contract / LabourHire = contractor). This script only sets those contact properties; when someone stops being Current their status is
+flipped to e.g. Terminated and HubSpot drops them. ClickSend lists are static: only contacts this sync created (custom_1 = "cthr:<id>") are removed.
+Nobody is ever deleted from HubSpot.
 Emergency contacts are never read. Names, emails and numbers are never logged; only counts and employee numbers.
 
 Secrets Manager (names only): cthr/db/credentials (existing), visualcare/hubspot/token {"token": ...} (existing, shared with the Visualcare sync), visualcare/clicksend/credentials (existing).
@@ -33,7 +34,6 @@ log = logging.getLogger("cthrsync.comms")
 HUBSPOT_SECRET = os.environ.get("CTHR_HUBSPOT_SECRET", "visualcare/hubspot/token")
 CLICKSEND_SECRET = os.environ.get("CTHR_CLICKSEND_SECRET", "visualcare/clicksend/credentials")
 # HubSpot static list names (created once; the sync finds them by name) and ClickSend list names.
-HS_LISTS = {"employee": "Current GHCA Employees", "contractor": "Current GHCA Contractors"}
 CS_LISTS = {"employee": "GHCA Staff - Current Employees", "contractor": "GHCA Staff - Current Contractors"}
 CONTRACTOR_TYPES = {"contract", "labourhire", "labour hire", "contractor"}
 MARKER = "cthr:"
@@ -62,9 +62,20 @@ def load_staff() -> list[dict]:
         staff.append({
             "id": str(emp_id), "employee_number": number, "department": dept or "(not recorded)",
             "kind": "contractor" if (etype or "").strip().lower() in CONTRACTOR_TYPES else "employee",
-            "status": status, "firstname": (p.get("preferredName") or p.get("firstName") or "").strip(),
+            "status": status, "employment_type": etype, "firstname": (p.get("preferredName") or p.get("firstName") or "").strip(),
             "lastname": (p.get("surname") or "").strip(), "position": (p.get("positionTitle") or "").strip(), **contacts})
     return staff
+
+
+def load_former() -> list[dict]:
+    """Non-Current records (no contact details read): only used to flip citation_hr_status on contacts that already exist in HubSpot."""
+    from . import db
+    conn = db.connect()
+    with conn, conn.cursor() as cur:
+        cur.execute("""SELECT employee_id, employee_number, employment_type, status FROM reporting.employees
+                       WHERE NOT is_current AND status IS NOT NULL""")
+        rows = cur.fetchall()
+    return [{"id": str(i), "employee_number": n, "employment_type": t, "status": st} for i, n, t, st in rows]
 
 
 def _walk(node, path=()):
@@ -164,22 +175,6 @@ class HubSpot:
             raise RuntimeError(f"HubSpot {method} {path} -> {r.status_code}: {r.text[:200]}")
         raise RuntimeError(f"HubSpot {method} {path} failed after retries")
 
-    def list_id(self, name: str) -> str:
-        r = self.call("POST", "/crm/v3/lists/search", json={"query": name, "processingTypes": ["MANUAL"]})
-        for lst in r.get("lists", []):
-            if lst.get("name") == name and lst.get("objectTypeId") == "0-1":
-                return str(lst["listId"])
-        raise RuntimeError(f"HubSpot static contact list '{name}' not found: create it first (see README, Staff communications)")
-
-    def members(self, list_id: str) -> set[str]:
-        out, after = set(), None
-        while True:
-            r = self.call("GET", f"/crm/v3/lists/{list_id}/memberships", params={"limit": 250, **({"after": after} if after else {})})
-            out |= {str(x["recordId"]) for x in r.get("results", [])}
-            after = ((r.get("paging") or {}).get("next") or {}).get("after")
-            if not after:
-                return out
-
     def find(self, prop: str, values: list[str]) -> dict[str, str]:
         found = {}
         for i in range(0, len(values), 100):
@@ -193,67 +188,55 @@ class HubSpot:
 
 
 def hubspot_props(s: dict) -> dict:
+    g = s.get
     return {k: v for k, v in {
-        "firstname": s["firstname"], "lastname": s["lastname"], "staff_id": s["employee_number"],
-        "citation_hr_id": s["id"], "citation_hr_status": s["status"], "staff_department": s["department"],
-        "jobtitle": s["position"], "mobilephone": s["mobile"]}.items() if v}
+        "firstname": g("firstname"), "lastname": g("lastname"), "staff_id": g("employee_number"),
+        "citation_hr_id": g("id"), "citation_hr_status": g("status"), "citation_hr_employment_type": g("employment_type"),
+        "staff_department": g("department"), "jobtitle": g("position"), "mobilephone": g("mobile")}.items() if v}
 
 
-def sync_hubspot(staff, send, limit, allow_large):
+def sync_hubspot(staff, former, send, limit):
+    """HubSpot lists are DYNAMIC (citation_hr_status = Current, split by citation_hr_employment_type), so this only keeps contact
+    properties right. Current staff are created if missing and updated; former staff (Terminated etc.) are only UPDATED if they already
+    exist, which drops them from the lists. Nobody is deleted. Needs only crm.objects.contacts read/write."""
     from . import secrets
     hs = HubSpot(secrets.get_json(HUBSPOT_SECRET)["token"])
-    lists = {k: hs.list_id(n) for k, n in HS_LISTS.items()}
-    by_num = hs.find("staff_id", sorted({s["employee_number"] for s in staff if s["employee_number"]}))
-    by_cid = hs.find("citation_hr_id", [s["id"] for s in staff])
-    emails = sorted({e for s in staff for e in (s["work_email"], s["home_email"]) if e})
-    by_email = hs.find("email", emails)
-    creates, updates, skipped, target = [], [], [], {"employee": set(), "contractor": set()}
-    for s in staff:
-        hid = by_cid.get(s["id"]) or by_num.get(s["employee_number"] or "") or next(
-            (by_email[e] for e in (s["work_email"], s["home_email"]) if e and e in by_email), None)
-        email = s["work_email"] or s["home_email"]
-        if hid and hid in {u[0] for u in updates}:
+    current_numbers = {s["employee_number"] for s in staff if s["employee_number"]}
+    former = [f for f in former if f["employee_number"] not in current_numbers]   # old Transferred/Merged copies must not override a Current record
+    allp = staff + former
+    by_num = hs.find("staff_id", sorted({s["employee_number"] for s in allp if s["employee_number"]}))
+    by_cid = hs.find("citation_hr_id", [s["id"] for s in allp])
+    by_email = hs.find("email", sorted({e for s in staff for e in (s["work_email"], s["home_email"]) if e}))
+    creates, updates, skipped, seen = [], [], [], set()
+    for s in allp:
+        is_current = s in staff
+        hid = by_cid.get(s["id"]) or by_num.get(s["employee_number"] or "") or (next(
+            (by_email[e] for e in (s["work_email"], s["home_email"]) if e and e in by_email), None) if is_current else None)
+        email = s.get("work_email") or s.get("home_email")
+        if hid in seen:
             skipped.append(f"{s['employee_number'] or s['id']} (same HubSpot contact as another record)")
         elif hid:
-            updates.append((hid, hubspot_props(s), s))          # existing email is never changed
-            target[s["kind"]].add(hid)
-        elif email:
+            seen.add(hid)
+            props = hubspot_props(s) if is_current else {k: v for k, v in hubspot_props(s).items()
+                                                         if k in ("citation_hr_id", "citation_hr_status", "citation_hr_employment_type")}
+            updates.append((hid, props, s))                       # existing email is never changed
+        elif is_current and email:
             creates.append(({**hubspot_props(s), "email": email}, s))
-        else:
-            skipped.append(s["employee_number"] or s["id"])      # no email at all: cannot create a HubSpot contact
-    summary = {"current_staff": len(staff), "hubspot_matched": len(updates), "hubspot_to_create": len(creates),
-               "no_email_not_created": len(skipped)}
-    removals = {}
-    for kind, lid in lists.items():
-        have = hs.members(lid)
-        removals[kind] = have - target[kind]
-        summary[f"{kind}_list_now"] = len(have)
-    print(json.dumps(summary, indent=2))
+        elif is_current:
+            skipped.append(f"{s['employee_number'] or s['id']} (no email, not created)")
+    print(json.dumps({"current_staff": len(staff), "current_matched_in_hubspot": sum(1 for u in updates if u[2] in staff),
+                      "current_to_create": len(creates), "former_in_hubspot_to_update": sum(1 for u in updates if u[2] not in staff),
+                      "skipped": len(skipped)}, indent=2))
     if skipped:
-        print("No email, not created (employee numbers or ids):", ", ".join(map(str, skipped)))
+        print("Skipped (employee number or id):", ", ".join(map(str, skipped)))
     if not send:
         return
-    for kind, rem in removals.items():
-        base = max(len(hs.members(lists[kind])), 1)
-        if len(rem) > max(3, REMOVAL_FRACTION * base) and not allow_large:
-            sys.exit(f"STOPPED: {kind} list would lose {len(rem)} of {base}. Check the data, then use --allow-large-removals.")
-    c, u = (creates[:limit], updates[:limit]) if limit else (creates, updates)
+    u, c = (updates[:limit], creates[:limit]) if limit else (updates, creates)
     for i in range(0, len(u), 100):
         hs.call("POST", "/crm/v3/objects/contacts/batch/update", json={"inputs": [{"id": h, "properties": p} for h, p, _ in u[i:i + 100]]})
     for i in range(0, len(c), 100):
-        r = hs.call("POST", "/crm/v3/objects/contacts/batch/create", json={"inputs": [{"properties": p} for p, _ in c[i:i + 100]]})
-        for (p, s), res in zip(c[i:i + 100], r.get("results", [])):
-            target[s["kind"]].add(res["id"])
-    for kind, lid in lists.items():
-        add = sorted(target[kind] - hs.members(lid))
-        if limit:
-            add = add[:limit]
-        for i in range(0, len(add), 100):
-            hs.call("PUT", f"/crm/v3/lists/{lid}/memberships/add", json=add[i:i + 100])
-        rem = sorted(removals[kind])
-        for i in range(0, len(rem), 100):
-            hs.call("PUT", f"/crm/v3/lists/{lid}/memberships/remove", json=rem[i:i + 100])
-        print(f"HubSpot {HS_LISTS[kind]}: added {len(add)}, removed {len(rem)}")
+        hs.call("POST", "/crm/v3/objects/contacts/batch/create", json={"inputs": [{"properties": p} for p, _ in c[i:i + 100]]})
+    print(f"HubSpot: updated {len(u)}, created {len(c)}. Lists 'Current GHCA Employees' / 'Current GHCA Contractors' update themselves.")
 
 
 # ---------------------------------------------------------------- ClickSend (SMS to mobiles; endpoints as used by the Visualcare sync, verify with --limit 5)
@@ -333,7 +316,7 @@ def run(argv: list[str]) -> int:
     if len(staff) < MIN_STAFF:
         sys.exit(f"STOPPED: only {len(staff)} Current staff read (minimum {MIN_STAFF}). Likely an incomplete sync: nothing changed.")
     if a.only != "clicksend":
-        sync_hubspot(staff, a.send, a.limit, a.allow_large_removals)
+        sync_hubspot(staff, load_former(), a.send, a.limit)
     if a.only != "hubspot":
         sync_clicksend(staff, a.send, a.limit, a.allow_large_removals)
     if not a.send:
