@@ -89,3 +89,18 @@ The sync only soft-deletes (sets `deleted_at`); nothing is lost, and rows come b
 3. Fix the cause, run `venv/bin/python -m cthrsync sync` once, then re-enable the schedule.
 A run now refuses to soft-delete more than max(3, 3%) of a table (`CTHR_MAX_DELETE_FRACTION`), and a 404 part-way through a list fails the run.
 Because enableHR has intermittently returned incomplete lists (3, 4 and 7 Dec 2026), a list that is short of known records by more than the guard allows is refetched up to `CTHR_LIST_RETRIES` times (default 3), `CTHR_LIST_RETRY_WAIT` seconds apart (default 30).
+
+## Staff communications (HubSpot and ClickSend)
+`python -m cthrsync comms` reads **Current** staff (same definition as `reporting.employees`, so the count matches the dashboard) with the
+existing `cthr/db/credentials` login, and keeps two **static** HubSpot lists and two ClickSend SMS lists in step:
+`Current GHCA Employees` / `Current GHCA Contractors` (HubSpot) and `GHCA Staff - Current Employees` / `GHCA Staff - Current Contractors` (ClickSend).
+Contract and LabourHire employment types are contractors. Anyone whose status is no longer Current is removed from the lists on the next run.
+Emergency contacts are never read; names, emails and numbers are never logged.
+
+One-off setup: HubSpot contact properties `staff_department`, `citation_hr_status`, `citation_hr_id` (plus existing `staff_id`); the two static HubSpot lists;
+secret `cthr/hubspot/token` (`{"token": "<private app token>"}`, scopes crm.objects.contacts read/write, crm.lists read/write); allow `cthr-policy`
+to read `cthr/hubspot/token` and `visualcare/clicksend/credentials`.
+Run order: `comms-probe` (keys only: confirm where emails and mobiles sit), `comms` (plan, counts only), `comms --limit 5 --send`, then `comms --send`.
+Safety: stops if fewer than 50 Current staff are read, or if a run would remove more than max(3, 10%) of a list (`--allow-large-removals` to override).
+ClickSend endpoints follow the Visualcare sync and are unverified: test with `--only clicksend --limit 5 --send` first.
+Tests: `python3 tests/test_comms.py`.
