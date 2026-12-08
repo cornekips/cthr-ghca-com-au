@@ -12,4 +12,8 @@ p = {"workEmail": "A@Work.com.au", "personalEmail": "a@home.com",
 c = extract_contacts(p)
 assert c == {"work_email": "a@work.com.au", "home_email": "a@home.com", "mobile": "+61412345678"}, c
 assert extract_contacts({"email": "x@y.com"})["work_email"] == "x@y.com"   # unlabelled email counts as work
+spec = {"contacts": {"work": {"email": "W@x.com"}, "home": {"phone": "0840440404", "mobile": "0404 404 040", "email": "h@x.com"}},
+        "emergencyContacts": {"primary": {"mobile": "0499 999 999", "email": "k@x.com"}}}
+assert extract_contacts(spec) == {"work_email": "w@x.com", "home_email": "h@x.com", "mobile": "+61404404040"}
+assert extract_contacts({"contacts": {"home": {"phone": "0840440404"}}, "workingHours": {"email": "z@z.com"}})["mobile"] is None
 print("ok")

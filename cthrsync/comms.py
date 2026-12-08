@@ -43,7 +43,7 @@ REMOVAL_FRACTION = float(os.environ.get("CTHR_COMMS_MAX_REMOVE_FRACTION", "0.10"
 MIN_STAFF = int(os.environ.get("CTHR_COMMS_MIN_STAFF", "50"))   # refuse to run if fewer Current staff than this are read
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-SKIP_KEYS = ("emergency", "nextofkin", "kin", "referee", "dependant", "beneficiary")
+SKIP_KEYS = ("emergency", "nextofkin", "referee", "dependant", "beneficiary")
 
 
 # ---------------------------------------------------------------- reading Citation HR (own DB login = cthr/db/credentials)
@@ -83,24 +83,33 @@ def _walk(node, path=()):
 
 
 def extract_contacts(payload: dict) -> dict:
-    """Pick work email, home email and mobile from an enableHR employee record, by key name. Emergency contacts are skipped."""
-    work = home = other = None
-    mobiles_home, mobiles_any = [], []
+    """Work email, home email and mobile. enableHR spec: contacts.work.email, contacts.home.email, contacts.home.mobile.
+    Emergency contacts are a separate block and are never read. Falls back to key-name matching if those paths are empty."""
+    c = payload.get("contacts") or {}
+    work = _email((c.get("work") or {}).get("email"))
+    home = _email((c.get("home") or {}).get("email"))
+    mobile = normalise_mobile((c.get("home") or {}).get("mobile") or "")
+    if work and home and mobile:
+        return {"work_email": work, "home_email": home, "mobile": mobile}
+    other = None
     for path, value in _walk(payload):
         joined = ".".join(path)
         if EMAIL_RE.match(value):
-            e = value.lower()
             if any(w in joined for w in ("work", "business", "company", "office")):
-                work = work or e
+                work = work or value.lower()
             elif any(w in joined for w in ("personal", "home", "private")):
-                home = home or e
+                home = home or value.lower()
             else:
-                other = other or e
-        elif ("mobile" in joined or "phone" in joined or "cell" in joined) and (m := normalise_mobile(value)):
-            (mobiles_home if any(w in joined for w in ("personal", "home", "private")) else mobiles_any).append(m)
+                other = other or value.lower()
+        elif not mobile and ("mobile" in joined or "cell" in joined):
+            mobile = normalise_mobile(value)
     work = work or (other if other and other != home else None)
-    mobile = (mobiles_home or mobiles_any or [None])[0]
     return {"work_email": work, "home_email": home, "mobile": mobile}
+
+
+def _email(v) -> str | None:
+    v = (v or "").strip().lower()
+    return v if EMAIL_RE.match(v) else None
 
 
 def normalise_mobile(value: str) -> str | None:
