@@ -98,8 +98,8 @@ Contract and LabourHire employment types are contractors. Anyone whose status is
 Emergency contacts are never read; names, emails and numbers are never logged.
 
 One-off setup: HubSpot contact properties `staff_department`, `citation_hr_status`, `citation_hr_id` (plus existing `staff_id`); the two static HubSpot lists;
-secret `cthr/hubspot/token` (`{"token": "<private app token>"}`, scopes crm.objects.contacts read/write, crm.lists read/write); allow `cthr-policy`
-to read `cthr/hubspot/token` and `visualcare/clicksend/credentials`.
+existing secret `visualcare/hubspot/token` (key `token`; the private app needs crm.objects.contacts read/write and crm.lists read/write, so check the lists scopes); allow `cthr-policy`
+to read `visualcare/hubspot/token` and `visualcare/clicksend/credentials`.
 Run order: `comms-probe` (keys only: confirm where emails and mobiles sit), `comms` (plan, counts only), `comms --limit 5 --send`, then `comms --send`.
 Safety: stops if fewer than 50 Current staff are read, or if a run would remove more than max(3, 10%) of a list (`--allow-large-removals` to override).
 ClickSend endpoints follow the Visualcare sync and are unverified: test with `--only clicksend --limit 5 --send` first.

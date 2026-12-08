@@ -13,7 +13,7 @@ Someone whose status stops being Current is removed from the lists on the next r
 only list membership changes (ClickSend: only contacts this sync created, marked custom_1 = "cthr:<id>").
 Emergency contacts are never read. Names, emails and numbers are never logged; only counts and employee numbers.
 
-Secrets Manager (names only): cthr/db/credentials (existing), cthr/hubspot/token {"token": ...} (new), visualcare/clicksend/credentials (existing).
+Secrets Manager (names only): cthr/db/credentials (existing), visualcare/hubspot/token {"token": ...} (existing, shared with the Visualcare sync), visualcare/clicksend/credentials (existing).
 """
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ import requests
 
 log = logging.getLogger("cthrsync.comms")
 
-HUBSPOT_SECRET = os.environ.get("CTHR_HUBSPOT_SECRET", "cthr/hubspot/token")
+HUBSPOT_SECRET = os.environ.get("CTHR_HUBSPOT_SECRET", "visualcare/hubspot/token")
 CLICKSEND_SECRET = os.environ.get("CTHR_CLICKSEND_SECRET", "visualcare/clicksend/credentials")
 # HubSpot static list names (created once; the sync finds them by name) and ClickSend list names.
 HS_LISTS = {"employee": "Current GHCA Employees", "contractor": "Current GHCA Contractors"}
