@@ -1,4 +1,4 @@
-"""Commands:  authorize | accounts | sync [table ...] | probe | diagnose | migrate | comms-probe | comms [--send]
+"""Commands:  authorize | accounts | sync [table ...] | probe | diagnose | migrate
 Run from the app root:  venv/bin/python -m cthrsync <command>
 """
 import json
@@ -140,12 +140,6 @@ if __name__ == "__main__":
     elif cmd == "diagnose": diagnose()
     elif cmd == "accounts": accounts()
     elif cmd == "migrate": migrate()
-    elif cmd == "comms-probe":
-        from . import comms
-        comms.probe()
-    elif cmd == "comms":
-        from . import comms
-        sys.exit(comms.run(sys.argv[2:]))
     elif cmd == "sync":
         from . import sync
         sync.run(set(sys.argv[2:]) or None)
